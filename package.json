@@ -1,0 +1,26 @@
+{
+  "name": "smartbear_demo",
+  "version": "1.0.1",
+  "description": "",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test:client": "node exampleClient.js",
+    "test:pact": "mocha server.pact.spec.js --timeout 10000",
+    "publish:pact": "node publish-pact.js",
+    "verify:provider": "node provider.verify.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^5.2.1"
+  },
+  "devDependencies": {
+    "@pact-foundation/pact": "^16.2.0",
+    "axios": "^1.13.5",
+    "chai": "^6.2.2",
+    "mocha": "^11.7.5"
+  }
+}

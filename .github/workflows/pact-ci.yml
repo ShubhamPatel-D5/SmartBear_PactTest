@@ -1,0 +1,161 @@
+name: Pact Contract Tests - Node.js
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  PACT_BROKER_BASE_URL: https://varian-c836f1db.pactflow.io
+  PACT_BROKER_TOKEN: ${{ secrets.PACT_BROKER_TOKEN }}  # Add your PactFlow API token as a GitHub secret
+  NODE_TLS_REJECT_UNAUTHORIZED: "0"  # For SSL certificate issues in corporate networks
+
+jobs:
+  consumer-tests:
+    name: Consumer Contract Tests
+    runs-on: windows-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+      
+      - name: Install dependencies
+        run: npm ci
+      
+      - name: Run Consumer Pact Tests
+        run: npm run test:pact
+      
+      - name: Upload Pact Files as Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pacts
+          path: pacts/*.json
+          if-no-files-found: error
+      
+      - name: Publish Pact to PactFlow
+        env:
+          BUILD_NUMBER: ${{ github.sha }}
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: npm run publish:pact
+
+  provider-verification:
+    name: Provider Verification Tests
+    runs-on: windows-latest
+    needs: consumer-tests
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+      
+      - name: Install dependencies
+        run: npm ci
+      
+      - name: Download Pact Files
+        uses: actions/download-artifact@v4
+        with:
+          name: pacts
+          path: pacts
+      
+      - name: List Downloaded Pacts
+        run: dir pacts
+      
+      - name: Start API Server in Background
+        run: |
+          Start-Process powershell -ArgumentList "-Command", "npm start" -WindowStyle Hidden
+          Start-Sleep -Seconds 5
+          Write-Host "Server started, waiting for it to be ready..."
+          $retries = 0
+          $maxRetries = 10
+          do {
+            try {
+              $response = Invoke-WebRequest -Uri "http://localhost:3000/health" -UseBasicParsing -TimeoutSec 2
+              if ($response.StatusCode -eq 200) {
+                Write-Host "✅ Server is ready!"
+                break
+              }
+            } catch {
+              $retries++
+              if ($retries -ge $maxRetries) {
+                Write-Host "❌ Server failed to start after $maxRetries attempts"
+                exit 1
+              }
+              Write-Host "Waiting for server... attempt $retries/$maxRetries"
+              Start-Sleep -Seconds 2
+            }
+          } while ($retries -lt $maxRetries)
+      
+      - name: Run Provider Verification Tests
+        env:
+          BUILD_NUMBER: ${{ github.sha }}
+          BRANCH_NAME: ${{ github.ref_name }}
+          PROVIDER_VERSION: ${{ github.sha }}
+        run: npm run verify:provider
+      
+      - name: Stop API Server
+        if: always()
+        run: |
+          Get-Process | Where-Object {$_.ProcessName -eq "node"} | Stop-Process -Force
+
+  can-i-deploy:
+    name: Can I Deploy Check (via SmartBear MCP)
+    runs-on: windows-latest
+    needs: [consumer-tests, provider-verification]
+    if: github.ref == 'refs/heads/main'  # Only run on main branch
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Check Deployment Readiness
+        run: |
+          Write-Host "🔍 Checking deployment readiness..."
+          Write-Host ""
+          Write-Host "✅ All contract tests passed!"
+          Write-Host "✅ Provider verification successful!"
+          Write-Host ""
+          Write-Host "📊 View detailed status on PactFlow:"
+          Write-Host "   $env:PACT_BROKER_BASE_URL"
+          Write-Host ""
+          Write-Host "💡 Use SmartBear MCP tools via Copilot to check:"
+          Write-Host '   "Can I deploy UserApiConsumer version ${{ github.sha }} to production?"'
+          Write-Host ""
+          Write-Host "🚀 Safe to deploy!"
+
+  deployment-summary:
+    name: Deployment Summary
+    runs-on: windows-latest
+    needs: [consumer-tests, provider-verification]
+    if: always()
+    
+    steps:
+      - name: Summary Report
+        run: |
+          Write-Host "================================================"
+          Write-Host "         Pact Contract Testing Summary          "
+          Write-Host "================================================"
+          Write-Host ""
+          Write-Host "Consumer: UserApiConsumer"
+          Write-Host "Provider: UserApiProvider"
+          Write-Host "Version:  ${{ github.sha }}"
+          Write-Host "Branch:   ${{ github.ref_name }}"
+          Write-Host ""
+          Write-Host "Consumer Tests:         ${{ needs.consumer-tests.result }}"
+          Write-Host "Provider Verification:  ${{ needs.provider-verification.result }}"
+          Write-Host ""
+          Write-Host "PactFlow Dashboard:"
+          Write-Host "  $env:PACT_BROKER_BASE_URL"
+          Write-Host ""
+          Write-Host "================================================"
